@@ -165,13 +165,11 @@ registry retain `gpt-6.1-sol`.
 
 ## User roles and Slack
 
-The template follows the [roles and default-role cookbook](https://github.com/agno-agi/agno/blob/de92e096caa37b02b18aa500e58bb55035093351/cookbook/05_agent_os/26_authorization/16_roles_and_default_role.py).
-Agno is pinned to candidate commit `de92e096caa37b02b18aa500e58bb55035093351`,
-the SDK revision used by [the Render 3.3 template](https://github.com/agno-agi/agentos-render/pull/22).
-It combines the [3.3 release work](https://github.com/agno-agi/agno/pull/11877) with
-newer Company and Super Agent updates, including the role flow from
-[PR #11866](https://github.com/agno-agi/agno/pull/11866). This is a revision for release
-testing, rather than a published release.
+The template follows the [roles and default-role cookbook](https://github.com/agno-agi/agno/blob/e45453727f46bfc3d093e93a4698475876c65c42/cookbook/05_agent_os/26_authorization/16_roles_and_default_role.py).
+Agno is pinned to immutable SDK `main` commit `e45453727f46bfc3d093e93a4698475876c65c42`,
+verified on December 3, 2026. This includes the 3.3 release work and subsequent
+Company, Super Agent and Slack fixes. The template uses a Git commit rather than
+a published package version.
 
 In production, `Authorization` defines two editable OS roles:
 
