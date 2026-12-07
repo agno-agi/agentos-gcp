@@ -64,11 +64,7 @@ and any other model credentials you need. Keep `RUNTIME_ENV=prd` or leave it uns
 ./scripts/gcp/up.sh
 ```
 
-When setup provides the HTTPS URL, connect it as a **Live** connection at
-[os.agno.com](https://os.agno.com/?ref=gcp-template). Enable JWT authorization in **Settings → OS Security**
-and supply the public verification key. If the prompt was skipped, save the full quoted
-multiline `JWT_VERIFICATION_KEY` in `.env.production`, then run
-`./scripts/gcp/env-sync.sh`. The API requires the key to start in production.
+On a new service, setup gives you the Cloud Run URL before provisioning resources. Register it as a **Live** connection at [os.agno.com](https://os.agno.com/?ref=gcp-template) and enable JWT authorization. Paste the public verification key at the prompt or save the quoted multiline `JWT_VERIFICATION_KEY` in `.env.production` and rerun `./scripts/gcp/up.sh`. For a custom domain, set `AGENTOS_URL` to the registered HTTPS origin.
 
 Use `./scripts/gcp/redeploy.sh` for code and `./scripts/gcp/env-sync.sh` for settings.
 

@@ -19,8 +19,7 @@
 #    Provisions: Artifact Registry repo, Cloud SQL Postgres 17 (private IP,
 #    pgvector via the app's CREATE EXTENSION), Secret Manager secrets, and
 #    a Cloud Run service at 2 vCPU / 4 GiB with min 1 always-on instance.
-#    Generates MCP_CONNECT_SECRET (chat-app OAuth) into the env file when
-#    missing, delivering it to the service via Secret Manager.
+#    Configures the public origin and JWT verification on the first revision.
 #
 #    Overrides: GCP_PROJECT_ID (default: current gcloud project),
 #               GCP_REGION (default: us-central1)
@@ -177,7 +176,7 @@ put_secret() {
             --project "$PROJECT_ID" --data-file=- > /dev/null
     else
         printf '%s' "$value" | gcloud secrets create "$name" \
-            --project "$PROJECT_ID" --replication-policy=automatic --data-file=- > /dev/null
+            --project "$PROJECT_ID" --replication-policy=automatic --labels=agentos_starter=agentos-gcp --data-file=- > /dev/null
     fi
     gcloud secrets add-iam-policy-binding "$name" \
         --project "$PROJECT_ID" \
@@ -234,6 +233,47 @@ AR_REPO="agentos"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${SERVICE_NAME}:latest"
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
 RUNTIME_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+
+# Cloud Run exposes a deterministic origin before creating a service. Keep the
+# registered origin on updates, including a custom origin supplied in the env file.
+EXISTING_URL="$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" \
+    --quiet --format='value(status.url)' 2>/dev/null || true)"
+APP_URL="${AGENTOS_URL:-${EXISTING_URL:-https://${SERVICE_NAME}-${PROJECT_NUMBER}.${REGION}.run.app}}"
+
+if [[ "${RUNTIME_ENV:-prd}" != dev && -z "$EXISTING_URL" && -z "$JWT_VERIFICATION_KEY" && -z "$JWT_JWKS_FILE" && -t 0 ]]; then
+    echo ""
+    echo -e "${ORANGE}▸${NC} ${BOLD}JWT_VERIFICATION_KEY not set${NC} — AgentOS won't serve production traffic without auth."
+    echo -e "  1. Open ${BOLD}https://os.agno.com${NC} -> Connect OS -> Live -> enter ${APP_URL:-your Cloud Run URL}"
+    echo -e "  2. Name it ${BOLD}Live AgentOS${NC}"
+    echo -e "  3. Note: Live AgentOS Connections are a paid feature; use ${BOLD}PLATFORM30${NC} to get 1 month off"
+    echo -e "  4. Go to Settings -> OS & Security -> turn ${BOLD}Token-Based Authorization (JWT)${NC} on"
+    echo -e "  5. Copy the public key"
+    echo -e "  6. Paste the full PEM block at the prompt below, or save it in ${ENV_FILE:-.env.production}"
+    echo -e "     Or set JWT_JWKS_FILE if you mount a JWKS file in the image."
+    echo ""
+    echo -e "  Paste JWT_VERIFICATION_KEY now, or press Enter after saving it:"
+    JWT_INPUT=""
+    IFS= read -r JWT_INPUT || true
+    if [[ -n "$JWT_INPUT" ]]; then
+        if capture_pasted_jwt_verification_key "$JWT_INPUT"; then
+            ENV_FILE="${ENV_FILE:-.env.production}"
+            persist_multiline_env_var JWT_VERIFICATION_KEY "$JWT_VERIFICATION_KEY" "$ENV_FILE"
+            echo -e "${DIM}  Saved JWT_VERIFICATION_KEY to ${ENV_FILE}${NC}"
+        else
+            echo -e "${BOLD}Warning:${NC} couldn't parse the pasted JWT_VERIFICATION_KEY."
+            echo -e "${DIM}  Save it to ${ENV_FILE:-.env.production} and run ./scripts/gcp/up.sh again.${NC}"
+        fi
+    else
+        [[ -f .env.production ]] && ENV_FILE=".env.production"
+        [[ -z "$ENV_FILE" && -f .env ]] && ENV_FILE=".env"
+    fi
+    [[ -n "$ENV_FILE" ]] && load_env_file "$ENV_FILE"
+fi
+
+if [[ "${RUNTIME_ENV:-prd}" != dev && -z "$EXISTING_URL" && -z "$JWT_VERIFICATION_KEY" && -z "$JWT_JWKS_FILE" ]]; then
+    echo "Register $APP_URL in AgentOS and set JWT_VERIFICATION_KEY or JWT_JWKS_FILE in .env.production, then rerun ./scripts/gcp/up.sh." >&2
+    exit 1
+fi
 
 echo ""
 echo -e "${BOLD}Project ${PROJECT_ID}, region ${REGION}${NC}"
@@ -380,13 +420,38 @@ if [[ -n "$CODEX_1_ACCESS_TOKEN" ]]; then
     put_secret codex-1-access-token "$CODEX_1_ACCESS_TOKEN"
     SET_SECRETS="${SET_SECRETS},CODEX_1_ACCESS_TOKEN=codex-1-access-token:latest"
 fi
+if [[ -n "$JWT_VERIFICATION_KEY" ]]; then
+    put_secret jwt-verification-key "$JWT_VERIFICATION_KEY"
+    SET_SECRETS="${SET_SECRETS},JWT_VERIFICATION_KEY=jwt-verification-key:latest"
+fi
+
+# Keep the operator's ambient credentials local. Upload only credentials selected for the app.
+for key in AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN GH_TOKEN; do
+    if [[ -n "$ENV_FILE" && -n "${!key:-}" ]] && grep -q "^${key}=" "$ENV_FILE"; then
+        secret_name="$(printf '%s' "$key" | tr '[:upper:]_' '[:lower:]-')"
+        put_secret "$secret_name" "${!key}"
+        SET_SECRETS="${SET_SECRETS},${key}=${secret_name}:latest"
+    fi
+done
 echo -e "${DIM}Secrets stored + readable by ${RUNTIME_SA}${NC}"
 
 # Non-secret env for the service. Direct VPC egress (network/subnet flags)
 # keeps the DB connection plain TCP to the private IP — db/url.py builds the
 # URL from these discrete DB_* vars.
-ENV_VARS="SANDBOX_PROVIDER=agentcore,DB_HOST=${DB_PRIVATE_IP},DB_PORT=5432,DB_USER=ai,DB_DATABASE=ai,DB_DRIVER=postgresql+psycopg,WAIT_FOR_DB=True"
-[[ -n "$RUNTIME_ENV" ]] && ENV_VARS="${ENV_VARS},RUNTIME_ENV=${RUNTIME_ENV}"
+ENV_VARS="^|^SANDBOX_PROVIDER=agentcore|DB_HOST=${DB_PRIVATE_IP}|DB_PORT=5432|DB_USER=ai|DB_DATABASE=ai|DB_DRIVER=postgresql+psycopg|WAIT_FOR_DB=True|AGENTOS_URL=${APP_URL}"
+for key in AWS_ACCESS_KEY_ID RUNTIME_ENV JWT_JWKS_FILE AGENTOS_PROACTIVE_CHANNEL AGENTCORE_RUNTIME_ARN \
+    AGENTCORE_CHECKPOINT_BUCKET AGENTCORE_CHECKPOINT_PREFIX AWS_REGION; do
+    if [[ "$key" == AWS_ACCESS_KEY_ID ]] && { [[ -z "$ENV_FILE" ]] || ! grep -q "^AWS_ACCESS_KEY_ID=" "$ENV_FILE"; }; then
+        continue
+    fi
+    if [[ -n "${!key:-}" ]]; then
+        if [[ "${!key}" == *'|'* ]]; then
+            echo "$key contains the gcloud environment delimiter (|)." >&2
+            exit 1
+        fi
+        ENV_VARS="${ENV_VARS}|${key}=${!key}"
+    fi
+done
 
 echo ""
 echo -e "${ORANGE}▸${NC} ${BOLD}Deploying to Cloud Run${NC}"
@@ -397,8 +462,7 @@ echo ""
 # would silently drop everything env-sync.sh pushed since the first deploy.
 # Re-runs therefore switch to the merge forms (--update-*); first runs keep
 # the --set-* forms, where the two are identical because nothing exists yet.
-if gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" \
-    --format 'value(metadata.name)' &> /dev/null; then
+if [[ -n "$EXISTING_URL" ]]; then
     DEPLOY_ENV_ARGS=(--update-secrets "$SET_SECRETS" --update-env-vars "$ENV_VARS")
 else
     DEPLOY_ENV_ARGS=(--set-secrets "$SET_SECRETS" --set-env-vars "$ENV_VARS")
@@ -417,9 +481,6 @@ gcloud run deploy "$SERVICE_NAME" \
     --subnet default \
     --vpc-egress private-ranges-only \
     "${DEPLOY_ENV_ARGS[@]}"
-
-APP_URL="$(gcloud run services describe "$SERVICE_NAME" \
-    --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"
 
 # --allow-unauthenticated adds allUsers as run.invoker. Under a Domain Restricted
 # Sharing org policy (constraints/iam.allowedPolicyMemberDomains) that binding is
@@ -444,95 +505,7 @@ if IAM_MEMBERS="$(gcloud run services get-iam-policy "$SERVICE_NAME" \
     echo -e "${DIM}      --member=user:YOU@YOUR-DOMAIN --role=roles/run.invoker${NC}"
 fi
 
-AUTH_REQUIRES_JWT=1
-[[ "${RUNTIME_ENV:-prd}" == "dev" ]] && AUTH_REQUIRES_JWT=""
-
-# JWT auth is on in prd and the app refuses to serve without either a PEM
-# verification key or a JWKS file. Now that the URL exists, the user can
-# mint the key against it before the AGENTOS_URL revision below.
-if [[ -n "$AUTH_REQUIRES_JWT" && -z "$JWT_VERIFICATION_KEY" && -z "$JWT_JWKS_FILE" && -t 0 ]]; then
-    echo ""
-    echo -e "${ORANGE}▸${NC} ${BOLD}JWT_VERIFICATION_KEY not set${NC} — AgentOS won't serve production traffic without auth."
-    echo -e "  1. Open ${BOLD}https://os.agno.com${NC} -> Connect OS -> Live -> enter ${APP_URL:-your Cloud Run URL}"
-    echo -e "  2. Name it ${BOLD}Live AgentOS${NC}"
-    echo -e "  3. Note: Live AgentOS Connections are a paid feature; use ${BOLD}PLATFORM30${NC} to get 1 month off"
-    echo -e "  4. Go to Settings -> OS & Security -> turn ${BOLD}Token-Based Authorization (JWT)${NC} on"
-    echo -e "  5. Copy the public key"
-    echo -e "  6. Paste the full PEM block at the prompt below, or save it in ${ENV_FILE:-.env.production}"
-    echo -e "     Or set JWT_JWKS_FILE if you mount a JWKS file in the image."
-    echo ""
-    echo -e "  Paste JWT_VERIFICATION_KEY now, or press Enter after saving it:"
-    JWT_INPUT=""
-    IFS= read -r JWT_INPUT || true
-    if [[ -n "$JWT_INPUT" ]]; then
-        if capture_pasted_jwt_verification_key "$JWT_INPUT"; then
-            ENV_FILE="${ENV_FILE:-.env.production}"
-            persist_multiline_env_var JWT_VERIFICATION_KEY "$JWT_VERIFICATION_KEY" "$ENV_FILE"
-            echo -e "${DIM}  Saved JWT_VERIFICATION_KEY to ${ENV_FILE}${NC}"
-        else
-            echo -e "${BOLD}Warning:${NC} couldn't parse the pasted JWT_VERIFICATION_KEY."
-            echo -e "${DIM}  Save it to ${ENV_FILE:-.env.production} and run ./scripts/gcp/env-sync.sh if auth is still missing.${NC}"
-        fi
-    else
-        [[ -f .env.production ]] && ENV_FILE=".env.production"
-        [[ -z "$ENV_FILE" && -f .env ]] && ENV_FILE=".env"
-    fi
-    [[ -n "$ENV_FILE" ]] && load_env_file "$ENV_FILE"
-fi
-
-JWT_UPDATE_ARGS=()
-if [[ -n "$JWT_VERIFICATION_KEY" ]]; then
-    echo ""
-    echo -e "${DIM}Storing JWT_VERIFICATION_KEY in Secret Manager${NC}"
-    put_secret jwt-verification-key "$JWT_VERIFICATION_KEY"
-    JWT_UPDATE_ARGS=(--update-secrets "JWT_VERIFICATION_KEY=jwt-verification-key:latest")
-elif [[ -n "$JWT_JWKS_FILE" ]]; then
-    JWT_UPDATE_ARGS=(--update-env-vars "JWT_JWKS_FILE=${JWT_JWKS_FILE}")
-elif [[ -n "$AUTH_REQUIRES_JWT" ]]; then
-    echo ""
-    echo -e "${DIM}Deploying without JWT auth config — the container exits on boot and the Cloud Run revision fails to start until${NC}"
-    echo -e "${DIM}you add JWT_VERIFICATION_KEY or JWT_JWKS_FILE to ${ENV_FILE:-.env.production} and run ./scripts/gcp/env-sync.sh.${NC}"
-fi
-
-# The scheduler reaches AgentOS over its public URL. Without AGENTOS_URL it
-# defaults to http://127.0.0.1:8000, so scheduled jobs silently never fire in
-# prod. Cloud Run only reveals the URL after the first deploy, so this is a
-# second revision; the JWT key and MCP connect secret (when present) ride
-# along in the same update.
-if [[ -n "$APP_URL" ]]; then
-    # MCP OAuth — claude.ai and ChatGPT (web) connect over OAuth only, and the
-    # consent page is gated by MCP_CONNECT_SECRET, so the user must create the secret manually.
-    # We generate a secret on behalf of the user when the env file doesn't have one
-    if [[ -z "$MCP_CONNECT_SECRET" ]]; then
-        MCP_CONNECT_SECRET="$(openssl rand -base64 32)"
-        export MCP_CONNECT_SECRET
-        ENV_FILE="${ENV_FILE:-.env.production}"
-        [[ -f "$ENV_FILE" ]] || : > "$ENV_FILE"
-        persist_env_var MCP_CONNECT_SECRET "$MCP_CONNECT_SECRET" "$ENV_FILE"
-        echo ""
-        echo -e "${DIM}Generated MCP_CONNECT_SECRET -> ${ENV_FILE} + Secret Manager${NC}"
-    fi
-    echo ""
-    echo -e "${DIM}Storing MCP_CONNECT_SECRET in Secret Manager${NC}"
-    put_secret mcp-connect-secret "$MCP_CONNECT_SECRET"
-    MCP_UPDATE_ARGS=(--update-secrets "MCP_CONNECT_SECRET=mcp-connect-secret:latest")
-
-    echo ""
-    echo -e "${ORANGE}▸${NC} ${BOLD}Setting AGENTOS_URL (revision 2)${NC}"
-    gcloud run services update "$SERVICE_NAME" \
-        --project "$PROJECT_ID" \
-        --region "$REGION" \
-        --update-env-vars "AGENTOS_URL=${APP_URL}" \
-        "${JWT_UPDATE_ARGS[@]}" \
-        "${MCP_UPDATE_ARGS[@]}"
-    persist_env_var AGENTOS_URL "$APP_URL" "$ENV_FILE"
-    echo -e "${DIM}Set AGENTOS_URL=${APP_URL} (Cloud Run${ENV_FILE:+ + ${ENV_FILE}})${NC}"
-else
-    echo -e "${BOLD}Warning:${NC} couldn't resolve the Cloud Run URL, so AGENTOS_URL is unset."
-    echo -e "${DIM}  Scheduled jobs won't reach AgentOS until you set it:${NC}"
-    echo -e "${DIM}  gcloud run services update ${SERVICE_NAME} --region ${REGION} --update-env-vars AGENTOS_URL=https://<url>${NC}"
-fi
-
+persist_env_var AGENTOS_URL "$APP_URL" "$ENV_FILE"
 # Record the deploy region in the env file so down.sh targets the right
 # region even in a shell where GCP_REGION isn't exported.
 persist_env_var GCP_REGION "$REGION" "$ENV_FILE"
