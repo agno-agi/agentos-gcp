@@ -52,12 +52,10 @@ before retrying. Do not create a second project to recover from a failed deploy.
 
 ## 3. Complete authentication and settings
 
-Some providers create a URL before the API can start. Follow this repository's
-handoff: use that URL to connect a Live OS at https://os.agno.com/?ref=gcp-template, enable token-based
-JWT authorization, and obtain the public verification key. Save the full key as a
-quoted multiline `JWT_VERIFICATION_KEY` in the production settings, or configure
-`JWT_JWKS_FILE`. Then use the documented sync/deploy commands to finish.
-Do not treat an exit code or missing-key stop as identical across providers.
+On first deployment, `up.sh` calculates the Cloud Run origin before provisioning. Register
+the URL as a Live OS at https://os.agno.com/?ref=gcp-template and enable JWT authorization.
+Paste the verification key at the prompt or save it in `.env.production` and run `up.sh`
+again. Keep the registered public origin and verification key on later revisions.
 
 Ensure `AGENTOS_URL` is the public HTTPS URL used by the scheduler and MCP OAuth.
 Check how this provider clears remote variables; removing a local line may not
