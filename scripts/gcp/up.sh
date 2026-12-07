@@ -366,6 +366,20 @@ if [[ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]]; then
     put_secret claude-code-oauth-token "$CLAUDE_CODE_OAUTH_TOKEN"
     SET_SECRETS="${SET_SECRETS},CLAUDE_CODE_OAUTH_TOKEN=claude-code-oauth-token:latest"
 fi
+if [[ -n "$CLAUDE_1_OAUTH_TOKEN" ]]; then
+    put_secret claude-1-oauth-token "$CLAUDE_1_OAUTH_TOKEN"
+    SET_SECRETS="${SET_SECRETS},CLAUDE_1_OAUTH_TOKEN=claude-1-oauth-token:latest"
+fi
+
+if [[ -n "$CODEX_1_AUTH_JSON" ]]; then
+    put_secret codex-1-auth-json "$CODEX_1_AUTH_JSON"
+    SET_SECRETS="${SET_SECRETS},CODEX_1_AUTH_JSON=codex-1-auth-json:latest"
+fi
+
+if [[ -n "$CODEX_1_ACCESS_TOKEN" ]]; then
+    put_secret codex-1-access-token "$CODEX_1_ACCESS_TOKEN"
+    SET_SECRETS="${SET_SECRETS},CODEX_1_ACCESS_TOKEN=codex-1-access-token:latest"
+fi
 echo -e "${DIM}Secrets stored + readable by ${RUNTIME_SA}${NC}"
 
 # Non-secret env for the service. Direct VPC egress (network/subnet flags)
@@ -496,7 +510,7 @@ if [[ -n "$APP_URL" ]]; then
         [[ -f "$ENV_FILE" ]] || : > "$ENV_FILE"
         persist_env_var MCP_CONNECT_SECRET "$MCP_CONNECT_SECRET" "$ENV_FILE"
         echo ""
-        echo -e "${DIM}Generated MCP_CONNECT_SECRET -> ${ENV_FILE} + Secret Manager (shown in the summary below)${NC}"
+        echo -e "${DIM}Generated MCP_CONNECT_SECRET -> ${ENV_FILE} + Secret Manager${NC}"
     fi
     echo ""
     echo -e "${DIM}Storing MCP_CONNECT_SECRET in Secret Manager${NC}"
@@ -529,11 +543,10 @@ echo -e "${DIM}URL:            ${APP_URL}${NC}"
 echo -e "${DIM}Logs:           gcloud run services logs read ${SERVICE_NAME} --limit 100 --project ${PROJECT_ID} --region ${REGION}${NC}"
 echo -e "${DIM}Sync env vars:  ./scripts/gcp/env-sync.sh${NC}"
 [[ -n "$APP_URL" ]] && echo -e "${DIM}Connect apps:   uvx agno connect --url ${APP_URL}${NC}"
-if [[ -n "$APP_URL" && -n "$MCP_CONNECT_SECRET" ]]; then
+if [[ -n "$APP_URL" ]]; then
     echo -e "${DIM}Chat apps:      add ${APP_URL}/mcp as a custom connector in claude.ai / ChatGPT${NC}"
     echo -e "${DIM}                (leave the optional OAuth client ID/secret fields empty).${NC}"
-    echo -e "${DIM}                Then click Connect and approve the consent page with this secret:${NC}"
-    echo -e "${BOLD}                ${MCP_CONNECT_SECRET}${NC}"
+    echo -e "${DIM}                Sign in with Agno and approve the connection.${NC}"
 fi
 echo -e "${DIM}Teardown:       ./scripts/gcp/down.sh${NC}"
 echo -e "${DIM}Cost:           ~\$110/mo Cloud Run (2 vCPU/4GiB always-on, list) + ~\$25-35/mo${NC}"
