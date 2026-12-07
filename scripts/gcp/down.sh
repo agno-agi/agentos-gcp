@@ -105,6 +105,13 @@ gcloud artifacts repositories delete "$AR_REPO" --project "$PROJECT_ID" --locati
 
 echo ""
 echo -e "${ORANGE}▸${NC} ${BOLD}Deleting secrets${NC}"
+# App credentials can refer to pre-existing secrets in this project. Clean up
+# only those this Starter created when configuring its sandbox and GitHub access.
+for secret in aws-secret-access-key aws-session-token gh-token; do
+    if [[ "$(gcloud secrets describe "$secret" --project "$PROJECT_ID" --format='value(labels.agentos_starter)' 2>/dev/null)" == agentos-gcp ]]; then
+        SECRETS+=("$secret")
+    fi
+done
 for secret in "${SECRETS[@]}"; do
     gcloud secrets delete "$secret" --project "$PROJECT_ID" --quiet 2> /dev/null \
         && echo -e "${DIM}  Deleted ${secret}${NC}" \

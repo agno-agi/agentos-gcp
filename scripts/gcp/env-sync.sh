@@ -11,7 +11,7 @@
 #    Reads the file and pushes every variable to the Cloud Run service in
 #    one update (one new revision). Secret-shaped keys (API keys and the
 #    Claude Engineer credentials, DB_PASS, JWT_VERIFICATION_KEY,
-#    MCP_CONNECT_SECRET, AGENTOS_MCP_SIGNING_KEY, Slack and AWS credentials)
+#    AGENTOS_MCP_SIGNING_KEY, Slack and AWS credentials)
 #    go to Secret Manager; the rest become plain env vars. AWS_PROFILE is
 #    skipped (host-only) and example.env's sk-*** placeholders never sync.
 #    Multi-line values (e.g. PEM-formatted JWT_VERIFICATION_KEY) are
@@ -62,7 +62,7 @@ RUNTIME_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 # Keys that must live in Secret Manager rather than plain env vars.
 is_secret_key() {
     case "$1" in
-        OPENAI_API_KEY|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|GITHUB_READ_TOKEN|DB_PASS|JWT_VERIFICATION_KEY|MCP_CONNECT_SECRET|AGENTOS_MCP_SIGNING_KEY|PARALLEL_API_KEY|SLACK_BOT_TOKEN|SLACK_SIGNING_SECRET) return 0 ;;
+        OPENAI_API_KEY|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_1_OAUTH_TOKEN|CODEX_1_AUTH_JSON|CODEX_1_ACCESS_TOKEN|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|GH_TOKEN|GITHUB_READ_TOKEN|DB_PASS|JWT_VERIFICATION_KEY|AGENTOS_MCP_SIGNING_KEY|PARALLEL_API_KEY|SLACK_BOT_TOKEN|SLACK_SIGNING_SECRET) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -131,6 +131,11 @@ ${line}"
     current_value="${current_value%\'}"
 
     case "$current_key" in
+        MCP_CONNECT_SECRET)
+            current_key=""
+            current_value=""
+            continue
+            ;;
         AWS_PROFILE)
             # Names a profile on this machine; meaningless inside the container.
             echo -e "${DIM}  Skipping AWS_PROFILE (host-only; give the service AWS credentials directly)${NC}"
