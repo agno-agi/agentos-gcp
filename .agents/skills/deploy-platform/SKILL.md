@@ -1,14 +1,18 @@
 ---
 name: deploy-platform
-description: Deploy this AgentOS using its own provider instructions, configure JWT verification, and verify the public service. Use for first deployment, redeployment, or production configuration changes.
+description: Deploy this AgentOS to Google Cloud Run, turn on sign-in and check the live platform. Use when the person wants the platform live or in production, wants to redeploy or update what is deployed, or wants a production setting or credential changed.
 ---
 
-# Deploy the Platform
+# Deploy the platform on Google Cloud Run
 
 Follow the [production setup](../../../README.md#deploy-in-production) for Google Cloud Run. Use `./scripts/gcp/up.sh` for a first deployment, `./scripts/gcp/redeploy.sh` for code changes and `./scripts/gcp/env-sync.sh` for settings.
 
 Never print credentials. The JWT verification key is
 public and may be shared to complete configuration.
+
+You are done when the deployed platform runs with `RUNTIME_ENV=prd`, `/health` answers,
+`/agents` refuses a request with no token, and the AgentOS UI connects and gets an answer
+from Super Agent. Say which of these you checked yourself and which the person told you.
 
 ## 1. Prepare
 
@@ -52,8 +56,12 @@ before retrying. Do not create a second project to recover from a failed deploy.
 
 ## 3. Complete authentication and settings
 
-On first deployment, `up.sh` calculates the Cloud Run origin before provisioning. Register
-the URL as a Live OS at https://os.agno.com/?ref=gcp-template and enable JWT authorization.
+On first deployment, `up.sh` calculates the Cloud Run origin before provisioning.
+
+In [AgentOS](https://os.agno.com/?ref=gcp-template), the person creates a **Live**
+connection with the public URL, enables JWT authorization for it (when connecting, or later
+from the OS Settings page) and copies the public verification key.
+
 Paste the verification key at the prompt or save it in `.env.production` and run `up.sh`
 again. Keep the registered public origin and verification key on later revisions.
 
@@ -63,18 +71,32 @@ remove the saved value. Database credential rotation is separate from updating
 API settings. Disable a sandbox by setting `SANDBOX_ENABLED = False` in `app/sandbox.py` and
 redeploying.
 
+To connect Claude or ChatGPT, add `<AGENTOS_URL>/mcp` in the client, sign in with Agno
+and approve the connection. Use the same public origin registered in the AgentOS UI.
+Coding clients can use `uvx agno connect --url <AGENTOS_URL>`. People who previously
+connected with a shared secret will need to reconnect and sign in.
+
 ## 4. Verify and hand over
 
-Build submission is not successful deployment. Inspect bounded provider logs and
-test the public URL: `/health` must succeed; unauthenticated `/agents` requests and
-MCP initialization POSTs must reject access. A plain `GET /mcp` may return public
-server-card metadata; it does not test authorization. With MCP OAuth enabled,
-verify the POST's Bearer challenge. Exercise an authenticated request with an
-existing token, then confirm the UI connects at
-[os.agno.com](https://os.agno.com/?ref=gcp-template).
+- `/health` answers and `/docs` loads.
+- `/agents` with no token is refused.
+- The AgentOS UI connects and Super Agent answers the person. With sign-in on, a new person
+  has the `member` role, which runs agents but not Super Agent; Super Agent needs the
+  `platform` role. Give it to the people who should have it in the AgentOS UI's user
+  management, or through the `/authz` API.
+- With MCP set up: a POST to `/mcp` with no token is refused and the person's client
+  connects. A plain `GET /mcp` shows nothing either way.
+
+Production has its own database. Agents built by Super Agent locally, documents and CompanyOS
+records are not there until they are added there.
+
+Inspect the provider logs. Check the MCP POST’s Bearer challenge and exercise an authenticated
+request with an existing token.
 
 Model prompts spend calls; report exactly what ran. Coding agent HTTP runs, delegation,
 and Company Task completion need separate verification before claiming they work.
 
 Provide the URL, verification results, and this repository's commands for code
-updates, settings, logs, and teardown. Connect the MCP client to `<AGENTOS_URL>/mcp`, sign in with Agno and approve the connection. Use the public origin registered in the AgentOS UI.
+updates, settings, logs, and teardown.
+
+To enable hosted coding agents, follow [setup-coding-agents](../setup-coding-agents/SKILL.md).
