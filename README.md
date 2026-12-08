@@ -93,19 +93,22 @@ role customizations and user assignments are retained.
 
 In production, `Authorization` defines these roles for people:
 
-- **Member** is the default: `READ + RUN` for ordinary agents, teams and workflows.
+- **Member** grants `READ + RUN` for ordinary agents, teams and workflows.
   Broad run scopes do not grant access to Super Agent, Platform Builder or Mini Agent.
-- **Platform** adds `PLATFORM`, including access to those built-ins and Company tools.
+- **Platform** is the default and adds `PLATFORM`, including access to those built-ins and Company tools.
   It does not grant `agent_os:admin`.
+
+Before onboarding external users, set `default_role` to `member` in [app/auth.py](app/auth.py)
+and redeploy. Grant `platform` access as needed.
 
 With `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET` configured, Slack uses
 `authorize_senders=True` and `resolve_user_identity=True`. A sender's confirmed Slack
 email is their directory id, matching their web JWT subject. Their first web request or
-Slack message creates a user with Member. Admin-created users also get the default role.
+Slack message creates a user with the configured default role. Admin-created users also get the default role.
 
 To test, open **User Management > End Users** in the AgentOS UI:
 
-1. Confirm the user's OS role is Member. A Slack request to Super Agent is refused.
+1. Assign Member to a test user. A Slack request to Super Agent is refused.
 2. Assign Platform and retry. The next Slack message uses the updated role.
 3. Assign Member again to revoke platform access, or disable the user to block access.
 
@@ -162,15 +165,18 @@ python -m evals --tag smoke
 
 ## Make this codebase yours
 
-Create an empty private repository on GitHub, then push this one to it:
+Create an empty private repository on GitHub and use the commands below to commit and
+push your changes. Your new repository will start with one commit containing those files.
 
 ```sh
 git remote rename origin upstream
 git remote add origin https://github.com/YOUR-ORG/YOUR-REPO.git
-git push -u origin HEAD
+git branch -m main template-main
+git checkout --orphan main HEAD
+# Use git add <path> for any new or modified files you want to include.
+git commit -m "Initialize agent platform"
+test "$(git rev-list --count main)" = 1 && git push -u origin main
 ```
-
-Your code now lives in your repository. The template stays available as `upstream`, so you can pull its updates later.
 
 ## Learn more
 
